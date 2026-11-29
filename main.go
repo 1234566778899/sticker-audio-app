@@ -79,8 +79,8 @@ func allowed(jid string) bool {
 	return true
 }
 
-// Mensajes del bot en español e inglés. El idioma sale del texto que envía la web
-// ("¡Hola! Quiero mi sticker…" / "Hi! I want my sticker…").
+// Mensajes del bot en español, inglés y portugués. El idioma sale del texto que envía la web
+// ("¡Hola! Quiero mi sticker…" / "Hi! I want my sticker…" / "Oi! Quero minha figurinha…").
 var msgs = map[string]map[string]string{
 	"es": {
 		"limit":     "⏳ Pediste muchos stickers seguidos. Intenta de nuevo en un rato.",
@@ -98,10 +98,21 @@ var msgs = map[string]map[string]string{
 		"done":      "✅ Done! Tap the 🔊 to listen.\n⭐ To save it: press and hold → *Add to favorites*.\n🎨 Make more at https://wasap.site",
 		"selfDone":  "✅ Your wasap sticker. Tap the 🔊 to listen.\n⭐ To save it: press and hold → *Add to favorites*.\n🎨 Make more at https://wasap.site\nwasap has already logged out of your WhatsApp.",
 	},
+	"pt": {
+		"limit":     "⏳ Você pediu muitas figurinhas seguidas. Tente de novo daqui a pouco.",
+		"failed":    "😕 Não conseguimos preparar sua figurinha. Tente de novo pelo site.",
+		"notfound":  "🤔 Não encontramos esse código. Confira se está certo ou crie sua figurinha no site.",
+		"preparing": "🎨 Preparando sua figurinha com som!",
+		"done":      "✅ Pronto! Toque no 🔊 para ouvir.\n⭐ Para guardar: toque e segure → *Favoritar*.\n🎨 Crie mais em https://wasap.site",
+		"selfDone":  "✅ Sua figurinha do wasap. Toque no 🔊 para ouvir.\n⭐ Para guardar: toque e segure → *Favoritar*.\n🎨 Crie mais em https://wasap.site\nO wasap já desconectou do seu WhatsApp.",
+	},
 }
 
 func langOf(text string) string {
 	t := strings.ToLower(text)
+	if strings.Contains(t, "figurinha") || strings.HasPrefix(strings.TrimSpace(t), "oi") {
+		return "pt"
+	}
 	if strings.Contains(t, "want my sticker") || strings.HasPrefix(strings.TrimSpace(t), "hi") || strings.HasPrefix(strings.TrimSpace(t), "hello") {
 		return "en"
 	}

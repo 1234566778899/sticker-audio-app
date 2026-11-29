@@ -4,10 +4,11 @@ import "testing"
 
 func TestLangOf(t *testing.T) {
 	cases := map[string]string{
-		"¡Hola! Quiero mi sticker STK-ABCDE": "es",
-		"Hi! I want my sticker STK-ABCDE":    "en",
-		"STK-ABCDE":                          "es",
-		"hello STK-ABCDE":                    "en",
+		"¡Hola! Quiero mi sticker STK-ABCDE":  "es",
+		"Hi! I want my sticker STK-ABCDE":     "en",
+		"STK-ABCDE":                           "es",
+		"hello STK-ABCDE":                     "en",
+		"Oi! Quero minha figurinha STK-ABCDE": "pt",
 	}
 	for in, want := range cases {
 		if got := langOf(in); got != want {
