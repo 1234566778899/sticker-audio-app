@@ -216,8 +216,15 @@ func deliver(code string, chat types.JID, m map[string]string, isSelfChat bool) 
 // ensureProcessed genera (una sola vez) el WebP y el OGG, y los guarda en el bucket público.
 // Imagen -> sticker estático + audio ≤10 s. Video -> sticker animado + audio ≤10 s.
 // Los archivos van en "<id>/v3/": versiones anteriores (animadas o con metadatos) se regeneran.
+// Sticker sin sonido (audio_path vacío, opción "Sin sonido" del editor): solo WebP, ogg = nil.
 func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool, err error) {
-	if st.WebpPath != nil && st.OggPath != nil && strings.HasPrefix(*st.WebpPath, st.ID+"/v3/") {
+	silent := st.AudioPath == ""
+	if silent && st.WebpPath != nil && strings.HasPrefix(*st.WebpPath, st.ID+"/v3/") {
+		if w, err1 := supa.Download("stickers", *st.WebpPath); err1 == nil {
+			return w, nil, 0, strings.HasSuffix(*st.WebpPath, "anim.webp"), nil
+		}
+	}
+	if !silent && st.WebpPath != nil && st.OggPath != nil && strings.HasPrefix(*st.WebpPath, st.ID+"/v3/") {
 		w, err1 := supa.Download("stickers", *st.WebpPath)
 		o, err2 := supa.Download("stickers", *st.OggPath)
 		if err1 == nil && err2 == nil {
@@ -237,14 +244,8 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 	if err != nil {
 		return
 	}
-	aud, err := supa.Download("uploads", st.AudioPath)
-	if err != nil {
-		return
-	}
 	imgFile := filepath.Join(dir, "in"+filepath.Ext(st.ImagePath))
-	audFile := filepath.Join(dir, "in_audio"+filepath.Ext(st.AudioPath))
 	os.WriteFile(imgFile, img, 0o644)
-	os.WriteFile(audFile, aud, 0o644)
 	ct := http.DetectContentType(img)
 	animated = strings.HasPrefix(ct, "video/") || strings.Contains(".mp4.mov.webm.m4v", strings.ToLower(filepath.Ext(st.ImagePath)))
 
@@ -255,48 +256,60 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 	if webp, err = makeWebP(imgFile, animated, dir, edits); err != nil {
 		return
 	}
-	maxSecs := maxAudioStatic
-	if animated {
-		maxSecs = maxAudioAnimated
-	}
-	if ogg, secs, err = makeOgg(audFile, dir, maxSecs); err != nil {
-		return
-	}
 	kind := "static"
 	if animated {
 		kind = "anim"
 	}
 	wp, op := st.ID+"/v3/sticker-"+kind+".webp", st.ID+"/v3/audio.ogg"
+	if !silent {
+		var aud []byte
+		if aud, err = supa.Download("uploads", st.AudioPath); err != nil {
+			return
+		}
+		audFile := filepath.Join(dir, "in_audio"+filepath.Ext(st.AudioPath))
+		os.WriteFile(audFile, aud, 0o644)
+		maxSecs := maxAudioStatic
+		if animated {
+			maxSecs = maxAudioAnimated
+		}
+		if ogg, secs, err = makeOgg(audFile, dir, maxSecs); err != nil {
+			return
+		}
+	}
 	if err = supa.Upload("stickers", wp, "image/webp", webp); err != nil {
 		return
 	}
-	if err = supa.Upload("stickers", op, "audio/ogg", ogg); err != nil {
-		return
+	patch := map[string]any{"webp_path": wp}
+	if !silent {
+		if err = supa.Upload("stickers", op, "audio/ogg", ogg); err != nil {
+			return
+		}
+		patch["ogg_path"] = op
 	}
-	supa.Patch("stickers", "id=eq."+st.ID, map[string]any{"webp_path": wp, "ogg_path": op})
+	supa.Patch("stickers", "id=eq."+st.ID, patch)
 	return webp, ogg, secs, animated, nil
 }
 
+// Sin audio (sticker "Sin sonido") se envía como sticker normal de WhatsApp.
 func sendSoundSticker(c *whatsmeow.Client, to types.JID, rawWebp, audio []byte, secs uint32, animated bool) error {
 	ctx := context.Background()
-	sum := sha256.Sum256(audio)
-	webp, err := addExif(rawWebp, map[string]string{
+	exif := map[string]string{
 		"sticker-pack-id": "wasap",
 		// al tocar el sticker en WhatsApp se ve el paquete y el autor: ahí va la web
 		"sticker-pack-name":      "wasap.site",
 		"sticker-pack-publisher": "Hecho en wasap.site",
-		"sound-sha256":           hex.EncodeToString(sum[:]),
-	})
+	}
+	if len(audio) > 0 {
+		sum := sha256.Sum256(audio)
+		exif["sound-sha256"] = hex.EncodeToString(sum[:])
+	}
+	webp, err := addExif(rawWebp, exif)
 	if err != nil {
 		return err
 	}
 	up, err := c.Upload(ctx, webp, whatsmeow.MediaImage)
 	if err != nil {
 		return fmt.Errorf("subiendo sticker: %w", err)
-	}
-	ua, err := c.Upload(ctx, audio, whatsmeow.MediaAudio)
-	if err != nil {
-		return fmt.Errorf("subiendo audio: %w", err)
 	}
 	now := time.Now()
 	sticker := &waE2E.StickerMessage{
@@ -305,13 +318,21 @@ func sendSoundSticker(c *whatsmeow.Client, to types.JID, rawWebp, audio []byte, 
 		Mimetype: proto.String("image/webp"), Width: proto.Uint32(512), Height: proto.Uint32(512),
 		IsAnimated: proto.Bool(animated), IsLottie: proto.Bool(false), IsAvatar: proto.Bool(false), IsAiSticker: proto.Bool(false),
 		MediaKeyTimestamp: proto.Int64(now.Unix()), StickerSentTS: proto.Int64(now.UnixMilli()),
-		Audio: &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{
-			URL: proto.String(ua.URL), DirectPath: proto.String(ua.DirectPath), MediaKey: ua.MediaKey,
-			FileEncSHA256: ua.FileEncSHA256, FileSHA256: ua.FileSHA256, FileLength: proto.Uint64(ua.FileLength),
-			Mimetype: proto.String("audio/ogg; codecs=opus"), Seconds: proto.Uint32(secs),
-			PTT: proto.Bool(false), MediaKeyTimestamp: proto.Int64(now.Unix()),
-		}},
 	}
+	if len(audio) == 0 {
+		_, err = c.SendMessage(ctx, to, &waE2E.Message{StickerMessage: sticker})
+		return err
+	}
+	ua, err := c.Upload(ctx, audio, whatsmeow.MediaAudio)
+	if err != nil {
+		return fmt.Errorf("subiendo audio: %w", err)
+	}
+	sticker.Audio = &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{
+		URL: proto.String(ua.URL), DirectPath: proto.String(ua.DirectPath), MediaKey: ua.MediaKey,
+		FileEncSHA256: ua.FileEncSHA256, FileSHA256: ua.FileSHA256, FileLength: proto.Uint64(ua.FileLength),
+		Mimetype: proto.String("audio/ogg; codecs=opus"), Seconds: proto.Uint32(secs),
+		PTT: proto.Bool(false), MediaKeyTimestamp: proto.Int64(now.Unix()),
+	}}
 	msg := &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{StickerMessage: sticker}}}
 	_, err = c.SendMessage(ctx, to, msg)
 	return err
