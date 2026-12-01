@@ -214,7 +214,7 @@ func deliver(code string, chat types.JID, m map[string]string, isSelfChat bool) 
 }
 
 // ensureProcessed genera (una sola vez) el WebP y el OGG, y los guarda en el bucket público.
-// Imagen -> sticker estático + audio ≤10 s. Video -> sticker animado + audio ≤5 s.
+// Imagen -> sticker estático + audio ≤10 s. Video -> sticker animado + audio ≤10 s.
 // Los archivos van en "<id>/v3/": versiones anteriores (animadas o con metadatos) se regeneran.
 func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool, err error) {
 	if st.WebpPath != nil && st.OggPath != nil && strings.HasPrefix(*st.WebpPath, st.ID+"/v3/") {

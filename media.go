@@ -12,14 +12,16 @@ import (
 )
 
 // Límites de audio de WhatsApp para stickers con sonido:
-// sticker estático (imagen) hasta 10 s; sticker animado (video) hasta 5 s.
+// sticker estático (imagen) y animado (video): hasta 10 s.
+// (Antes el animado iba a 5 s porque con más llegaba mudo, pero la animación duraba 6 s;
+// ahora la animación también dura hasta 10 s.)
 const (
 	maxAudioStatic   = 10
-	maxAudioAnimated = 5
+	maxAudioAnimated = 10
 )
 
 // makeWebP convierte una imagen en sticker WebP ESTÁTICO 512x512 (<100 KB) o un video
-// en sticker ANIMADO (<500 KB, hasta 6 s a 12 fps).
+// en sticker ANIMADO (<500 KB, hasta 10 s a 10 fps).
 func makeWebP(input string, isVideo bool, workdir string) ([]byte, error) {
 	if !isVideo {
 		return makeStaticWebP(input, workdir)
@@ -27,7 +29,7 @@ func makeWebP(input string, isVideo bool, workdir string) ([]byte, error) {
 	frames := filepath.Join(workdir, "f")
 	os.MkdirAll(frames, 0o755)
 	fit := "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000"
-	args := []string{"-y", "-loglevel", "error", "-i", input, "-t", "6", "-vf", "fps=12," + fit + ",format=rgba", filepath.Join(frames, "%03d.png")}
+	args := []string{"-y", "-loglevel", "error", "-i", input, "-t", "10", "-vf", "fps=10," + fit + ",format=rgba", filepath.Join(frames, "%03d.png")}
 	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg frames: %v %s", err, out)
 	}
@@ -35,9 +37,9 @@ func makeWebP(input string, isVideo bool, workdir string) ([]byte, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("no se generaron cuadros")
 	}
-	delay := "83"
+	delay := "100"
 	out := filepath.Join(workdir, "sticker.webp")
-	for _, q := range []string{"70", "50", "35", "20"} { // baja calidad hasta que pese < 500 KB
+	for _, q := range []string{"70", "50", "35", "20", "10"} { // baja calidad hasta que pese < 500 KB
 		a := []string{"-loop", "0", "-lossy", "-q", q, "-m", "4", "-d", delay}
 		a = append(a, list...)
 		a = append(a, "-o", out)
