@@ -35,6 +35,6 @@ No correr el bot local y el de Railway con el mismo número a la vez (responder�
 
 ## Lecciones
 - Baileys no sirve para vincular (2026); whatsmeow maneja `companion_reg_refresh`.
-- Audio con metadatos (MP3 de CapCut) → sticker mudo. Audio >5 s en sticker animado → mudo.
+- Audio con metadatos (MP3 de CapCut) → sticker mudo. Sticker animado con audio más largo que la animación → mudo (con animación de 10 s, el audio de 10 s suena; probado el 2026-12-01).
 - Mucho intento fallido de vinculación → WhatsApp bloquea temporalmente "vincular nuevos dispositivos".
 - Los stickers con sonido respetan el modo silencio del teléfono.
