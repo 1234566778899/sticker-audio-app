@@ -21,15 +21,27 @@ const (
 )
 
 // makeWebP convierte una imagen en sticker WebP ESTÁTICO 512x512 (<100 KB) o un video
-// en sticker ANIMADO (<500 KB, hasta 10 s a 10 fps).
-func makeWebP(input string, isVideo bool, workdir string) ([]byte, error) {
+// en sticker ANIMADO (<500 KB, hasta 10 s a 10 fps). En video aplica los textos y el fragmento elegidos.
+func makeWebP(input string, isVideo bool, workdir string, ed videoEdits) ([]byte, error) {
 	if !isVideo {
 		return makeStaticWebP(input, workdir)
 	}
 	frames := filepath.Join(workdir, "f")
 	os.MkdirAll(frames, 0o755)
 	fit := "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000"
-	args := []string{"-y", "-loglevel", "error", "-i", input, "-t", "10", "-vf", "fps=10," + fit + ",format=rgba", filepath.Join(frames, "%03d.png")}
+	args := []string{"-y", "-loglevel", "error"}
+	if ed.Start > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", ed.Start)) // antes de -i: salta rápido al fragmento
+	}
+	args = append(args, "-i", input)
+	if ed.Overlay != "" {
+		// capa de textos (PNG 512x512, mismas coordenadas que el sticker) encima de cada cuadro
+		args = append(args, "-i", ed.Overlay, "-t", "10", "-filter_complex",
+			"[0:v]fps=10,"+fit+",format=rgba[v];[1:v]scale=512:512,format=rgba[o];[v][o]overlay=0:0:format=auto,format=rgba")
+	} else {
+		args = append(args, "-t", "10", "-vf", "fps=10,"+fit+",format=rgba")
+	}
+	args = append(args, filepath.Join(frames, "%03d.png"))
 	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg frames: %v %s", err, out)
 	}
@@ -37,16 +49,35 @@ func makeWebP(input string, isVideo bool, workdir string) ([]byte, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("no se generaron cuadros")
 	}
-	delay := "100"
 	out := filepath.Join(workdir, "sticker.webp")
-	for _, q := range []string{"70", "50", "35", "20", "10"} { // baja calidad hasta que pese < 500 KB
+	encode := func(frames []string, delay, q string) error {
 		a := []string{"-loop", "0", "-lossy", "-q", q, "-m", "4", "-d", delay}
-		a = append(a, list...)
+		a = append(a, frames...)
 		a = append(a, "-o", out)
 		if o, err := exec.Command("img2webp", a...).CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("img2webp: %v %s", err, o)
+			return fmt.Errorf("img2webp: %v %s", err, o)
 		}
-		if st, _ := os.Stat(out); st != nil && st.Size() < 490_000 {
+		return nil
+	}
+	small := func() bool { st, _ := os.Stat(out); return st != nil && st.Size() < 490_000 }
+	for _, q := range []string{"70", "50", "35", "20", "10"} { // baja calidad hasta que pese < 500 KB
+		if err := encode(list, "100", q); err != nil {
+			return nil, err
+		}
+		if small() {
+			return os.ReadFile(out)
+		}
+	}
+	// video muy cargado: la mitad de los cuadros (5 fps), misma duración
+	half := make([]string, 0, len(list)/2+1)
+	for i := 0; i < len(list); i += 2 {
+		half = append(half, list[i])
+	}
+	for _, q := range []string{"35", "20", "10"} {
+		if err := encode(half, "200", q); err != nil {
+			return nil, err
+		}
+		if small() {
 			break
 		}
 	}

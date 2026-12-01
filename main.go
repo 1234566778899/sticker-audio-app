@@ -248,7 +248,11 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 	ct := http.DetectContentType(img)
 	animated = strings.HasPrefix(ct, "video/") || strings.Contains(".mp4.mov.webm.m4v", strings.ToLower(filepath.Ext(st.ImagePath)))
 
-	if webp, err = makeWebP(imgFile, animated, dir); err != nil {
+	var edits videoEdits
+	if animated {
+		edits = fetchVideoEdits(st.ID, dir)
+	}
+	if webp, err = makeWebP(imgFile, animated, dir, edits); err != nil {
 		return
 	}
 	maxSecs := maxAudioStatic

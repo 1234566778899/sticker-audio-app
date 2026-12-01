@@ -11,7 +11,7 @@ func TestMedia(t *testing.T) {
 		video bool
 	}{{"testdata/img.png", false}, {"testdata/vid.mp4", true}} {
 		dir := t.TempDir()
-		w, err := makeWebP(c.in, c.video, dir)
+		w, err := makeWebP(c.in, c.video, dir, videoEdits{})
 		if err != nil {
 			t.Fatal(err)
 		}
