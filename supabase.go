@@ -50,6 +50,8 @@ type Sticker struct {
 	AudioPath string  `json:"audio_path"`
 	WebpPath  *string `json:"webp_path"`
 	OggPath   *string `json:"ogg_path"`
+	M4aPath   *string `json:"m4a_path"` // AAC liviano para reproducir en la web/iOS (migración 009)
+	Overlay   *string `json:"overlay_path"`
 	Sends     int     `json:"sends"`
 }
 
@@ -89,5 +91,30 @@ func (s *Supa) Download(bucket, path string) ([]byte, error) {
 func (s *Supa) Upload(bucket, path, contentType string, data []byte) error {
 	_, err := s.do("POST", "/storage/v1/object/"+bucket+"/"+path, bytes.NewReader(data),
 		map[string]string{"Content-Type": contentType, "x-upsert": "true"})
+	return err
+}
+
+func (s *Supa) GetSticker(id string) (*Sticker, error) {
+	b, err := s.do("GET", "/rest/v1/stickers?select=*&id=eq."+url.QueryEscape(id), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []Sticker
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &out[0], nil
+}
+
+// Remove borra archivos de un bucket (los que no existen se ignoran).
+func (s *Supa) Remove(bucket string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	body, _ := json.Marshal(map[string][]string{"prefixes": paths})
+	_, err := s.do("DELETE", "/storage/v1/object/"+bucket, bytes.NewReader(body), map[string]string{"Content-Type": "application/json"})
 	return err
 }

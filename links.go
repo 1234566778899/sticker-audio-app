@@ -401,6 +401,18 @@ func registerLinkRoutes(mux *http.ServeMux) {
 			writeJSON(w, 200, out)
 		}
 	})
+	mux.HandleFunc("POST /process/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !auth(w, r) {
+			return
+		}
+		id := r.PathValue("id")
+		if !uuidRe.MatchString(id) {
+			writeJSON(w, 400, map[string]string{"error": "bad_request"})
+			return
+		}
+		processLater(id)
+		writeJSON(w, 202, map[string]string{"status": "queued"})
+	})
 	mux.HandleFunc("DELETE /link/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(w, r) {
 			return

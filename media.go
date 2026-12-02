@@ -59,8 +59,9 @@ func makeWebP(input string, isVideo bool, workdir string, ed videoEdits) ([]byte
 		}
 		return nil
 	}
-	small := func() bool { st, _ := os.Stat(out); return st != nil && st.Size() < 490_000 }
-	for _, q := range []string{"70", "50", "35", "20", "10"} { // baja calidad hasta que pese < 500 KB
+	// WhatsApp acepta hasta 500 KB, pero se apunta a 300 KB para ahorrar almacenamiento (antes el promedio era 344 KB)
+	small := func() bool { st, _ := os.Stat(out); return st != nil && st.Size() < 300_000 }
+	for _, q := range []string{"65", "50", "35", "20", "10"} { // baja calidad hasta que pese < 300 KB
 		if err := encode(list, "100", q); err != nil {
 			return nil, err
 		}
@@ -99,6 +100,18 @@ func makeStaticWebP(input, workdir string) ([]byte, error) {
 		if st, _ := os.Stat(out); st != nil && st.Size() < 98_000 {
 			break
 		}
+	}
+	return os.ReadFile(out)
+}
+
+// makeM4a: el mismo audio en AAC mono (~50 KB por 10 s) para reproducirlo en la web y en iOS.
+func makeM4a(input, workdir string, maxSecs int) ([]byte, error) {
+	out := filepath.Join(workdir, "audio.m4a")
+	if o, err := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-i", input, "-vn",
+		"-map_metadata", "-1", "-map_chapters", "-1", "-t", fmt.Sprint(maxSecs),
+		"-af", "loudnorm=I=-16:TP=-1.5", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-ar", "44100",
+		"-movflags", "+faststart", out).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ffmpeg m4a: %v %s", err, o)
 	}
 	return os.ReadFile(out)
 }

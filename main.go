@@ -217,7 +217,23 @@ func deliver(code string, chat types.JID, m map[string]string, isSelfChat bool) 
 // Imagen -> sticker estático + audio ≤10 s. Video -> sticker animado + audio ≤10 s.
 // Los archivos van en "<id>/v3/": versiones anteriores (animadas o con metadatos) se regeneran.
 // Sticker sin sonido (audio_path vacío, opción "Sin sonido" del editor): solo WebP, ogg = nil.
+// stickerLocks: un procesado a la vez por sticker. El procesado anticipado (POST /process) y un envío
+// pueden coincidir; sin esto, uno podría buscar los originales cuando el otro ya los borró.
+var stickerLocks sync.Map
+
+func lockSticker(id string) func() {
+	m, _ := stickerLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool, err error) {
+	defer lockSticker(st.ID)()
+	// datos frescos: otro proceso pudo haberlo procesado (y borrado los originales) mientras esperábamos
+	if fresh, e := supa.GetSticker(st.ID); e == nil && fresh != nil {
+		*st = *fresh
+	}
 	silent := st.AudioPath == ""
 	if silent && st.WebpPath != nil && strings.HasPrefix(*st.WebpPath, st.ID+"/v3/") {
 		if w, err1 := supa.Download("stickers", *st.WebpPath); err1 == nil {
@@ -260,7 +276,8 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 	if animated {
 		kind = "anim"
 	}
-	wp, op := st.ID+"/v3/sticker-"+kind+".webp", st.ID+"/v3/audio.ogg"
+	wp, op, mp := st.ID+"/v3/sticker-"+kind+".webp", st.ID+"/v3/audio.ogg", st.ID+"/v3/audio.m4a"
+	var m4a []byte
 	if !silent {
 		var aud []byte
 		if aud, err = supa.Download("uploads", st.AudioPath); err != nil {
@@ -275,6 +292,12 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 		if ogg, secs, err = makeOgg(audFile, dir, maxSecs); err != nil {
 			return
 		}
+		// AAC para la web y la app de iOS (Safari antiguo no reproduce OGG). Si falla, la web usa el OGG.
+		if m, e := makeM4a(audFile, dir, maxSecs); e == nil {
+			m4a = m
+		} else {
+			log.Warnf("m4a %s: %v", st.ID, e)
+		}
 	}
 	if err = supa.Upload("stickers", wp, "image/webp", webp); err != nil {
 		return
@@ -285,8 +308,26 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 			return
 		}
 		patch["ogg_path"] = op
+		if m4a != nil && supa.Upload("stickers", mp, "audio/mp4", m4a) == nil {
+			patch["m4a_path"] = mp
+		}
 	}
-	supa.Patch("stickers", "id=eq."+st.ID, patch)
+	if err = supa.Patch("stickers", "id=eq."+st.ID, patch); err != nil {
+		return
+	}
+	// Ya están los archivos finales: los originales (videos de hasta 25 MB) no se vuelven a usar.
+	originals := []string{st.ImagePath}
+	if !silent {
+		originals = append(originals, st.AudioPath)
+	}
+	if st.Overlay != nil && *st.Overlay != "" {
+		originals = append(originals, *st.Overlay)
+	}
+	if e := supa.Remove("uploads", originals); e != nil {
+		log.Warnf("borrando originales de %s: %v", st.ID, e)
+	} else {
+		supa.Patch("stickers", "id=eq."+st.ID, map[string]any{"originals_deleted_at": time.Now().UTC().Format(time.RFC3339)})
+	}
 	return webp, ogg, secs, animated, nil
 }
 
