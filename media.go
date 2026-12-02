@@ -34,13 +34,27 @@ func makeWebP(input string, isVideo bool, workdir string, ed videoEdits) ([]byte
 		args = append(args, "-ss", fmt.Sprintf("%.2f", ed.Start)) // antes de -i: salta rápido al fragmento
 	}
 	args = append(args, "-i", input)
-	if ed.Overlay != "" {
-		// capa de textos (PNG 512x512, mismas coordenadas que el sticker) encima de cada cuadro
-		args = append(args, "-i", ed.Overlay, "-t", "10", "-filter_complex",
-			"[0:v]fps=10,"+fit+",format=rgba[v];[1:v]scale=512:512,format=rgba[o];[v][o]overlay=0:0:format=auto,format=rgba")
-	} else {
-		args = append(args, "-t", "10", "-vf", "fps=10,"+fit+",format=rgba")
+	// encuadre elegido: recorte cuadrado del video (fracciones) estirado a 512x512; sin él, el video entra completo
+	geom := "format=rgba," + fit
+	if c := ed.Crop; c != nil {
+		geom = fmt.Sprintf("format=rgba,crop=iw*%.5f:ih*%.5f:iw*%.5f:ih*%.5f,scale=512:512", c[2], c[3], c[0], c[1])
 	}
+	graph := "[0:v]fps=10," + geom + "[v0]"
+	last, n := "[v0]", 1
+	if ed.Mask != "" && ed.Crop != nil {
+		// forma (círculo, corazón…): la máscara en blanco y negro pasa a ser la transparencia del cuadro
+		args = append(args, "-i", ed.Mask)
+		graph += fmt.Sprintf(";[%d:v]scale=512:512,format=gray[m];%s[m]alphamerge[v1]", n, last)
+		last, n = "[v1]", n+1
+	}
+	if ed.Overlay != "" {
+		// capa de textos y borde (PNG 512x512, mismas coordenadas que el sticker) encima de cada cuadro
+		args = append(args, "-i", ed.Overlay)
+		graph += fmt.Sprintf(";[%d:v]scale=512:512,format=rgba[o];%s[o]overlay=0:0:format=auto[v2]", n, last)
+		last = "[v2]"
+	}
+	graph += ";" + last + "format=rgba"
+	args = append(args, "-t", "10", "-filter_complex", graph)
 	args = append(args, filepath.Join(frames, "%03d.png"))
 	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg frames: %v %s", err, out)

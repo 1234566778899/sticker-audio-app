@@ -323,6 +323,9 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 	if st.Overlay != nil && *st.Overlay != "" {
 		originals = append(originals, *st.Overlay)
 	}
+	if st.Mask != nil && *st.Mask != "" {
+		originals = append(originals, *st.Mask)
+	}
 	if e := supa.Remove("uploads", originals); e != nil {
 		log.Warnf("borrando originales de %s: %v", st.ID, e)
 	} else {

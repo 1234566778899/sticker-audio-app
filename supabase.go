@@ -52,6 +52,7 @@ type Sticker struct {
 	OggPath   *string `json:"ogg_path"`
 	M4aPath   *string `json:"m4a_path"` // AAC liviano para reproducir en la web/iOS (migración 009)
 	Overlay   *string `json:"overlay_path"`
+	Mask      *string `json:"mask_path"`
 	Sends     int     `json:"sends"`
 }
 
