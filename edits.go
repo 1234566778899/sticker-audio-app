@@ -17,6 +17,7 @@ import (
 type videoEdits struct {
 	Overlay string      // ruta local del PNG ("" = sin textos)
 	Start   float64     // segundos
+	Length  float64     // duración del fragmento en segundos (0 = 10 s)
 	Crop    *[4]float64 // nil = video completo (con espacios transparentes)
 	Mask    string      // ruta local del PNG de la forma ("" = cuadrado completo)
 }
@@ -43,13 +44,14 @@ func parseCrop(s string) *[4]float64 {
 
 func fetchVideoEdits(stickerID, dir string) videoEdits {
 	var ed videoEdits
-	b, err := supa.do("GET", "/rest/v1/stickers?select=overlay_path,video_start,video_crop,mask_path&id=eq."+url.QueryEscape(stickerID), nil, nil)
+	b, err := supa.do("GET", "/rest/v1/stickers?select=overlay_path,video_start,video_length,video_crop,mask_path&id=eq."+url.QueryEscape(stickerID), nil, nil)
 	if err != nil {
 		return ed
 	}
 	var rows []struct {
 		OverlayPath *string  `json:"overlay_path"`
 		VideoStart  *float64 `json:"video_start"`
+		VideoLength *float64 `json:"video_length"`
 		VideoCrop   *string  `json:"video_crop"`
 		MaskPath    *string  `json:"mask_path"`
 	}
@@ -58,6 +60,9 @@ func fetchVideoEdits(stickerID, dir string) videoEdits {
 	}
 	if v := rows[0].VideoStart; v != nil && *v > 0 && *v < 600 {
 		ed.Start = *v
+	}
+	if v := rows[0].VideoLength; v != nil && *v >= 0.5 && *v < maxAudioAnimated {
+		ed.Length = *v
 	}
 	if c := rows[0].VideoCrop; c != nil && *c != "" {
 		ed.Crop = parseCrop(*c)

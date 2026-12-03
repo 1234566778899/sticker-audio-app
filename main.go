@@ -285,9 +285,12 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 		}
 		audFile := filepath.Join(dir, "in_audio"+filepath.Ext(st.AudioPath))
 		os.WriteFile(audFile, aud, 0o644)
-		maxSecs := maxAudioStatic
+		maxSecs := float64(maxAudioStatic)
 		if animated {
 			maxSecs = maxAudioAnimated
+			if edits.Length > 0 {
+				maxSecs = edits.Length // el audio no puede durar más que la animación (llegaría mudo)
+			}
 		}
 		if ogg, secs, err = makeOgg(audFile, dir, maxSecs); err != nil {
 			return

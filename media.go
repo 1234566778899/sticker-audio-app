@@ -54,7 +54,11 @@ func makeWebP(input string, isVideo bool, workdir string, ed videoEdits) ([]byte
 		last = "[v2]"
 	}
 	graph += ";" + last + "format=rgba"
-	args = append(args, "-t", "10", "-filter_complex", graph)
+	length := float64(maxAudioAnimated)
+	if ed.Length > 0 {
+		length = ed.Length // fragmento más corto elegido en el recortador
+	}
+	args = append(args, "-t", fmt.Sprintf("%.2f", length), "-filter_complex", graph)
 	args = append(args, filepath.Join(frames, "%03d.png"))
 	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg frames: %v %s", err, out)
@@ -119,10 +123,10 @@ func makeStaticWebP(input, workdir string) ([]byte, error) {
 }
 
 // makeM4a: el mismo audio en AAC mono (~50 KB por 10 s) para reproducirlo en la web y en iOS.
-func makeM4a(input, workdir string, maxSecs int) ([]byte, error) {
+func makeM4a(input, workdir string, maxSecs float64) ([]byte, error) {
 	out := filepath.Join(workdir, "audio.m4a")
 	if o, err := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-i", input, "-vn",
-		"-map_metadata", "-1", "-map_chapters", "-1", "-t", fmt.Sprint(maxSecs),
+		"-map_metadata", "-1", "-map_chapters", "-1", "-t", fmt.Sprintf("%.2f", maxSecs),
 		"-af", "loudnorm=I=-16:TP=-1.5", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-ar", "44100",
 		"-movflags", "+faststart", out).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg m4a: %v %s", err, o)
@@ -131,13 +135,13 @@ func makeM4a(input, workdir string, maxSecs int) ([]byte, error) {
 }
 
 // makeOgg recorta a maxSecs y convierte a OGG Opus mono 48 kHz (formato de nota de voz de WhatsApp).
-func makeOgg(input, workdir string, maxSecs int) ([]byte, uint32, error) {
+func makeOgg(input, workdir string, maxSecs float64) ([]byte, uint32, error) {
 	out := filepath.Join(workdir, "audio.ogg")
 	if o, err := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-i", input, "-vn",
 		// sin metadatos: los MP3 de editores como CapCut traen etiquetas enormes que,
 		// copiadas al OGG, hacen que WhatsApp no reproduzca el sonido del sticker
 		"-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact",
-		"-t", fmt.Sprint(maxSecs),
+		"-t", fmt.Sprintf("%.2f", maxSecs),
 		"-af", "loudnorm=I=-16:TP=-1.5", "-c:a", "libopus", "-b:a", "48k", "-ac", "1", "-ar", "48000", out).CombinedOutput(); err != nil {
 		return nil, 0, fmt.Errorf("ffmpeg audio: %v %s", err, o)
 	}
