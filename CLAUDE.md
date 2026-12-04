@@ -14,7 +14,7 @@ Despliega en **Railway** (servicio `sticker-audio-app`, Dockerfile) con cada pus
 - `patch-whatsmeow.sh` — tras `go mod vendor`, hace que `send.go` trate `AudioStickerMessage` como sticker (mediatype). Obligatorio; el Dockerfile lo ejecuta.
 
 ## Idioma de las respuestas
-`msgs` (es/en/pt) en `main.go`; `langOf` detecta portugués si el mensaje trae "figurinha" o empieza con "oi", inglés si trae "want my sticker" o empieza con "hi"/"hello" (el texto lo arma la web según el idioma). `POST /link` acepta `lang` es/en/pt.
+`msgs` (es/en/pt/id) en `main.go`; `langOf` detecta indonesio si el mensaje trae "stiker" o empieza con "halo", portugués si el mensaje trae "figurinha" o empieza con "oi", inglés si trae "want my sticker" o empieza con "hi"/"hello" (el texto lo arma la web según el idioma). `POST /link` acepta cualquier `lang` que exista en `msgs` (si no, es).
 
 ## Descripción del sticker
 EXIF: paquete `Tuki · wasap.site`, autor `Hecho en wasap.site` (es lo que WhatsApp muestra al tocar el sticker; no es clicable). El enlace clicable `https://wasap.site` va en el mensaje de texto que acompaña al sticker.

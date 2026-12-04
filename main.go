@@ -79,8 +79,8 @@ func allowed(jid string) bool {
 	return true
 }
 
-// Mensajes del bot en español, inglés y portugués. El idioma sale del texto que envía la web
-// ("¡Hola! Quiero mi sticker…" / "Hi! I want my sticker…" / "Oi! Quero minha figurinha…").
+// Mensajes del bot en español, inglés, portugués e indonesio. El idioma sale del texto que envía la web
+// ("¡Hola! Quiero mi sticker…" / "Hi! I want my sticker…" / "Oi! Quero minha figurinha…" / "Halo! Aku mau stikerku…").
 var msgs = map[string]map[string]string{
 	"es": {
 		"limit":     "⏳ Pediste muchos stickers seguidos. Intenta de nuevo en un rato.",
@@ -106,10 +106,21 @@ var msgs = map[string]map[string]string{
 		"done":      "✅ Pronto! Toque no 🔊 para ouvir.\n⭐ Para guardar: toque e segure → *Favoritar*.\n🎨 Crie mais em https://wasap.site",
 		"selfDone":  "✅ Sua figurinha do wasap. Toque no 🔊 para ouvir.\n⭐ Para guardar: toque e segure → *Favoritar*.\n🎨 Crie mais em https://wasap.site\nO wasap já desconectou do seu WhatsApp.",
 	},
+	"id": {
+		"limit":     "⏳ Kamu meminta terlalu banyak stiker berturut-turut. Coba lagi sebentar lagi.",
+		"failed":    "😕 Kami tidak bisa menyiapkan stikermu. Coba lagi dari situs web.",
+		"notfound":  "🤔 Kode itu tidak ditemukan. Periksa penulisannya atau buat stikermu di situs web.",
+		"preparing": "🎨 Menyiapkan stiker bersuaramu!",
+		"done":      "✅ Selesai! Ketuk 🔊 untuk mendengarkan.\n⭐ Untuk menyimpan: tekan lama → *Tambahkan ke Favorit*.\n🎨 Buat lagi di https://wasap.site",
+		"selfDone":  "✅ Stiker wasap-mu. Ketuk 🔊 untuk mendengarkan.\n⭐ Untuk menyimpan: tekan lama → *Tambahkan ke Favorit*.\n🎨 Buat lagi di https://wasap.site\nwasap sudah keluar dari WhatsApp-mu.",
+	},
 }
 
 func langOf(text string) string {
 	t := strings.ToLower(text)
+	if strings.Contains(t, "stiker") || strings.HasPrefix(strings.TrimSpace(t), "halo") {
+		return "id"
+	}
 	if strings.Contains(t, "figurinha") || strings.HasPrefix(strings.TrimSpace(t), "oi") {
 		return "pt"
 	}

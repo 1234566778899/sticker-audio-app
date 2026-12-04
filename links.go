@@ -380,7 +380,7 @@ func registerLinkRoutes(mux *http.ServeMux) {
 			writeJSON(w, 400, map[string]string{"error": "bad_request"})
 			return
 		}
-		if body.Lang != "en" && body.Lang != "pt" {
+		if msgs[body.Lang] == nil {
 			body.Lang = "es"
 		}
 		s, err := startLink(body.Code, body.Mode, phone, body.Lang)

@@ -9,6 +9,7 @@ func TestLangOf(t *testing.T) {
 		"STK-ABCDE":                           "es",
 		"hello STK-ABCDE":                     "en",
 		"Oi! Quero minha figurinha STK-ABCDE": "pt",
+		"Halo! Aku mau stikerku STK-ABCDE":    "id",
 	}
 	for in, want := range cases {
 		if got := langOf(in); got != want {
