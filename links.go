@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -194,6 +195,8 @@ var (
 	errNotFound = errors.New("not_found")
 	errBusy     = errors.New("busy")
 	errFull     = errors.New("full")
+	// WhatsApp limitó los pedidos de código de vinculación para ese número
+	errRateLimited = errors.New("rate_limited")
 )
 
 func runLink(s *linkSession, order *Order, phone, lang string, ready chan<- error) {
@@ -303,8 +306,15 @@ func runLink(s *linkSession, order *Order, phone, lang string, ready chan<- erro
 					if s.PairCode == "" {
 						pc, err := c.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 						if err != nil {
-							signalReady(err)
-							finish("failed", "pair_phone")
+							// 429 rate-overlimit: WhatsApp no da más códigos para ese número por un rato
+							// (suele pasar tras pedir varios). Se distingue para avisar "espera" y no "número inválido".
+							if errors.Is(err, whatsmeow.ErrIQRateOverLimit) || strings.Contains(err.Error(), "rate-overlimit") {
+								signalReady(fmt.Errorf("%w: %v", errRateLimited, err))
+								finish("failed", "rate_limited")
+							} else {
+								signalReady(err)
+								finish("failed", "pair_phone")
+							}
 							return
 						}
 						s.set(func(s *linkSession) { s.PairCode = pc })
@@ -432,6 +442,9 @@ func registerLinkRoutes(mux *http.ServeMux) {
 			writeJSON(w, 409, map[string]string{"error": "busy"})
 		case errors.Is(err, errFull):
 			writeJSON(w, 503, map[string]string{"error": "full"})
+		case errors.Is(err, errRateLimited):
+			log.Warnf("link %s: %v", body.Code, err)
+			writeJSON(w, 429, map[string]string{"error": "rate_limited"})
 		case err != nil:
 			log.Warnf("link %s: %v", body.Code, err)
 			writeJSON(w, 502, map[string]string{"error": "link_failed"})
