@@ -13,6 +13,7 @@ package main
 //   - máximo linkTimeout por sesión; al terminar siempre Logout + borrar el dispositivo.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -58,7 +59,43 @@ type linkSession struct {
 	Closed    bool      `json:"closed"`   // ya se cerró la sesión temporal (siempre al final)
 	LogoutOK  bool      `json:"logoutOk"` // WhatsApp confirmó el cierre: el dispositivo ya no está vinculado
 	CreatedAt time.Time `json:"-"`
+	meta      linkMeta
 	cancel    context.CancelFunc
+}
+
+// linkMeta: país, forma del número (sin el número) y plataforma, para medir la vinculación por país.
+type linkMeta struct {
+	Platform string `json:"platform"`
+	Country  string `json:"country"`
+	Detail   string `json:"detail"`
+}
+
+// recordAttempt guarda el resultado del intento en link_attempts (nunca el número).
+func recordAttempt(s *linkSession, linked bool) {
+	links.Lock()
+	m, status, errMsg, mode, code, start := s.meta, s.Status, s.Error, s.Mode, s.Code, s.CreatedAt
+	links.Unlock()
+	platform := m.Platform
+	if platform != "ios" && platform != "android" {
+		platform = "web"
+	}
+	clip := func(v string, n int) string {
+		if len(v) > n {
+			return v[:n]
+		}
+		return v
+	}
+	row := map[string]any{
+		"order_code": code, "mode": mode, "platform": platform,
+		"country": clip(m.Country, 2), "detail": clip(m.Detail, 40),
+		"linked": linked, "status": status, "error": clip(errMsg, 200),
+		"seconds": int(time.Since(start).Seconds()),
+	}
+	body, _ := json.Marshal(row)
+	if _, err := supa.do("POST", "/rest/v1/link_attempts", bytes.NewReader(body),
+		map[string]string{"Content-Type": "application/json", "Prefer": "return=minimal"}); err != nil {
+		log.Warnf("link %s: guardar intento: %v", code, err)
+	}
 }
 
 var (
@@ -109,7 +146,7 @@ func qrDataURL(code string) string {
 }
 
 // startLink crea la sesión temporal y arranca la vinculación en segundo plano.
-func startLink(code, mode, phone, lang string) (*linkSession, error) {
+func startLink(code, mode, phone, lang string, meta linkMeta) (*linkSession, error) {
 	order, err := supa.GetOrder(code)
 	if err != nil {
 		return nil, err
@@ -134,7 +171,7 @@ func startLink(code, mode, phone, lang string) (*linkSession, error) {
 		links.Unlock()
 		return nil, errFull
 	}
-	s := &linkSession{ID: newLinkID(), Code: code, Mode: mode, Status: "waiting", CreatedAt: time.Now()}
+	s := &linkSession{ID: newLinkID(), Code: code, Mode: mode, Status: "waiting", CreatedAt: time.Now(), meta: meta}
 	links.m[s.ID] = s
 	links.byCode[code] = s.ID
 	links.Unlock()
@@ -204,6 +241,7 @@ func runLink(s *linkSession, order *Order, phone, lang string, ready chan<- erro
 	defer func() {
 		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer lcancel()
+		recordAttempt(s, c.Store.ID != nil)
 		logoutOK := c.Store.ID == nil // si nunca se vinculó, no hay nada que cerrar
 		if c.Store.ID != nil {
 			if err := c.Logout(lctx); err != nil {
@@ -369,7 +407,10 @@ func registerLinkRoutes(mux *http.ServeMux) {
 		if !auth(w, r) {
 			return
 		}
-		var body struct{ Code, Mode, Phone, Lang string }
+		var body struct {
+			Code, Mode, Phone, Lang string
+			Meta                    linkMeta
+		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "bad_request"})
 			return
@@ -383,7 +424,7 @@ func registerLinkRoutes(mux *http.ServeMux) {
 		if msgs[body.Lang] == nil {
 			body.Lang = "es"
 		}
-		s, err := startLink(body.Code, body.Mode, phone, body.Lang)
+		s, err := startLink(body.Code, body.Mode, phone, body.Lang, body.Meta)
 		switch {
 		case errors.Is(err, errNotFound):
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
