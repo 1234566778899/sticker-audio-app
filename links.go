@@ -46,6 +46,7 @@ const (
 	linkTimeout   = 3 * time.Minute
 	maxLinks      = 15 // sesiones temporales a la vez
 	linkKeepAfter = 10 * time.Minute
+	maxCombo      = 30 // Pase Combo: stickers por vinculación
 )
 
 // Estados que ve la web: waiting (mostrar código/QR) → linked → sending → sent | failed | expired
@@ -59,6 +60,8 @@ type linkSession struct {
 	Error     string    `json:"error,omitempty"`
 	Closed    bool      `json:"closed"`   // ya se cerró la sesión temporal (siempre al final)
 	LogoutOK  bool      `json:"logoutOk"` // WhatsApp confirmó el cierre: el dispositivo ya no está vinculado
+	Total     int       `json:"total"`    // stickers a enviar en esta sesión (1, o varios con el Pase Combo)
+	Done      int       `json:"done"`     // ya enviados
 	CreatedAt time.Time `json:"-"`
 	meta      linkMeta
 	cancel    context.CancelFunc
@@ -147,13 +150,23 @@ func qrDataURL(code string) string {
 }
 
 // startLink crea la sesión temporal y arranca la vinculación en segundo plano.
-func startLink(code, mode, phone, lang string, meta linkMeta) (*linkSession, error) {
+func startLink(code, mode, phone, lang string, meta linkMeta, extra []string) (*linkSession, error) {
 	order, err := supa.GetOrder(code)
 	if err != nil {
 		return nil, err
 	}
 	if order == nil {
 		return nil, errNotFound
+	}
+	// Pase Combo: los demás pedidos se envían en la misma sesión (la web ya validó el pase)
+	orders := []*Order{order}
+	for _, c := range extra {
+		if len(orders) >= maxCombo {
+			break
+		}
+		if o, err := supa.GetOrder(c); err == nil && o != nil {
+			orders = append(orders, o)
+		}
 	}
 	links.Lock()
 	if id, ok := links.byCode[code]; ok {
@@ -172,13 +185,13 @@ func startLink(code, mode, phone, lang string, meta linkMeta) (*linkSession, err
 		links.Unlock()
 		return nil, errFull
 	}
-	s := &linkSession{ID: newLinkID(), Code: code, Mode: mode, Status: "waiting", CreatedAt: time.Now(), meta: meta}
+	s := &linkSession{ID: newLinkID(), Code: code, Mode: mode, Status: "waiting", CreatedAt: time.Now(), meta: meta, Total: len(orders)}
 	links.m[s.ID] = s
 	links.byCode[code] = s.ID
 	links.Unlock()
 
 	ready := make(chan error, 1)
-	go runLink(s, order, phone, lang, ready)
+	go runLink(s, orders, phone, lang, ready)
 	// esperamos el primer código/QR para devolverlo de inmediato
 	select {
 	case err := <-ready:
@@ -199,7 +212,7 @@ var (
 	errRateLimited = errors.New("rate_limited")
 )
 
-func runLink(s *linkSession, order *Order, phone, lang string, ready chan<- error) {
+func runLink(s *linkSession, orders []*Order, phone, lang string, ready chan<- error) {
 	ctx, cancel := context.WithTimeout(context.Background(), linkTimeout)
 	defer cancel()
 	s.set(func(s *linkSession) { s.cancel = cancel }) // DELETE /link/{id} ("Generar otro código")
@@ -339,41 +352,57 @@ func runLink(s *linkSession, order *Order, phone, lang string, ready chan<- erro
 			}
 		case <-connected:
 			s.set(func(s *linkSession) { s.Status = "sending" })
-			if err := sendToSelf(ctx, c, order, lang); err != nil {
-				log.Errorf("link %s: %v", s.Code, err)
-				supa.Patch("orders", "code=eq."+s.Code, map[string]any{"status": "failed", "error": err.Error()})
+			// pequeña pausa: recién vinculado, WhatsApp aún reparte las llaves del dispositivo nuevo
+			time.Sleep(2 * time.Second)
+			// el envío tiene su propio límite: con el Pase Combo pueden ser 30 stickers
+			sendCtx, sendCancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer sendCancel()
+			sent := 0
+			for i, order := range orders {
+				if sendCtx.Err() != nil {
+					break
+				}
+				if i > 0 {
+					time.Sleep(1500 * time.Millisecond) // sin ráfagas, aunque sea al chat propio
+				}
+				if err := sendToSelf(sendCtx, c, order); err != nil {
+					log.Errorf("link %s (%s): %v", s.Code, order.Code, err)
+					supa.Patch("orders", "code=eq."+order.Code, map[string]any{"status": "failed", "error": err.Error()})
+					continue
+				}
+				sent++
+				s.set(func(s *linkSession) { s.Done = sent })
+			}
+			if sent == 0 {
 				finish("failed", "send")
 				return
 			}
+			m := msgs[lang]
+			if m == nil {
+				m = msgs["es"]
+			}
+			c.SendMessage(sendCtx, c.Store.ID.ToNonAD(), &waE2E.Message{Conversation: proto.String(m["selfDone"])})
+			time.Sleep(3 * time.Second) // que termine de salir antes de cerrar la sesión
 			finish("sent", "")
-			log.Infof("link %s: sticker enviado y sesión cerrada", s.Code)
+			log.Infof("link %s: %d/%d stickers enviados y sesión cerrada", s.Code, sent, len(orders))
 			return
 		}
 	}
 }
 
-// sendToSelf manda el sticker (y un texto corto) al chat propio del usuario vinculado.
-func sendToSelf(ctx context.Context, c *whatsmeow.Client, order *Order, lang string) error {
+// sendToSelf manda un sticker al chat propio del usuario vinculado (el texto final va una sola vez).
+func sendToSelf(ctx context.Context, c *whatsmeow.Client, order *Order) error {
 	supa.Patch("orders", "code=eq."+order.Code, map[string]any{"status": "processing", "requester_jid": "self"}) // no guardamos el número del usuario
 	st := order.Sticker
 	webp, ogg, secs, animated, err := ensureProcessed(&st)
 	if err != nil {
 		return err
 	}
-	// pequeña pausa: recién vinculado, WhatsApp aún reparte las llaves del dispositivo nuevo
-	time.Sleep(2 * time.Second)
-	self := c.Store.ID.ToNonAD()
-	if err := sendSoundSticker(c, self, webp, ogg, secs, animated); err != nil {
+	if err := sendSoundSticker(c, c.Store.ID.ToNonAD(), webp, ogg, secs, animated); err != nil {
 		return err
 	}
-	m := msgs[lang]
-	if m == nil {
-		m = msgs["es"]
-	}
-	c.SendMessage(ctx, self, &waE2E.Message{Conversation: proto.String(m["selfDone"])})
 	supa.Patch("orders", "code=eq."+order.Code, map[string]any{"status": "sent", "sent_at": time.Now().UTC().Format(time.RFC3339)})
 	supa.Patch("stickers", "id=eq."+st.ID, map[string]any{"sends": st.Sends + 1})
-	time.Sleep(3 * time.Second) // que termine de salir antes de cerrar la sesión
 	return nil
 }
 
@@ -395,7 +424,7 @@ func gcLinks() {
 
 // API para la web (servidor a servidor, con LINK_API_KEY):
 //
-//	POST /link            {code, mode: "phone"|"qr", phone?, lang?} -> linkSession
+//	POST /link            {code, codes?, mode: "phone"|"qr", phone?, lang?} -> linkSession (codes: Pase Combo)
 //	GET  /link/{id}       -> linkSession
 func registerLinkRoutes(mux *http.ServeMux) {
 	key := os.Getenv("LINK_API_KEY")
@@ -420,8 +449,9 @@ func registerLinkRoutes(mux *http.ServeMux) {
 		var body struct {
 			Code, Mode, Phone, Lang string
 			Meta                    linkMeta
+			Codes                   []string // Pase Combo: más pedidos para la misma vinculación
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "bad_request"})
 			return
 		}
@@ -434,7 +464,14 @@ func registerLinkRoutes(mux *http.ServeMux) {
 		if msgs[body.Lang] == nil {
 			body.Lang = "es"
 		}
-		s, err := startLink(body.Code, body.Mode, phone, body.Lang, body.Meta)
+		var extra []string
+		for _, c := range body.Codes {
+			c = strings.ToUpper(strings.TrimSpace(c))
+			if stkRe.MatchString(c) && c != body.Code && len(extra) < maxCombo-1 {
+				extra = append(extra, c)
+			}
+		}
+		s, err := startLink(body.Code, body.Mode, phone, body.Lang, body.Meta, extra)
 		switch {
 		case errors.Is(err, errNotFound):
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
