@@ -21,6 +21,14 @@ func TestMedia(t *testing.T) {
 		}
 		os.WriteFile(dir+"/../out.webp", x, 0o644)
 		t.Logf("%s -> webp %d KB (con exif %d KB)", c.in, len(w)/1024, len(x)/1024)
+		th, err := makeThumb(dir, c.video)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s -> miniatura %d KB", c.in, len(th)/1024)
+		if len(th) >= len(w) {
+			t.Fatalf("la miniatura (%d) no pesa menos que el sticker (%d)", len(th), len(w))
+		}
 		limit := 500_000
 		if !c.video {
 			limit = 100_000

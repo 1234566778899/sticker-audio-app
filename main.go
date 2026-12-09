@@ -317,6 +317,12 @@ func ensureProcessed(st *Sticker) (webp, ogg []byte, secs uint32, animated bool,
 		return
 	}
 	patch := map[string]any{"webp_path": wp}
+	// miniatura de la galería (migración 018); si falla, la web usa el WebP completo
+	if th, e := makeThumb(dir, animated); e != nil {
+		log.Warnf("thumb %s: %v", st.ID, e)
+	} else if tp := st.ID + "/v3/thumb.webp"; supa.Upload("stickers", tp, "image/webp", th) == nil {
+		patch["thumb_path"] = tp
+	}
 	if !silent {
 		if err = supa.Upload("stickers", op, "audio/ogg", ogg); err != nil {
 			return

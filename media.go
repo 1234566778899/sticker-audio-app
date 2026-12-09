@@ -122,6 +122,38 @@ func makeStaticWebP(input, workdir string) ([]byte, error) {
 	return os.ReadFile(out)
 }
 
+// makeThumb: miniatura liviana para la galería de la web (192 px, ≤5 fps, calidad baja; ~15–25 % del
+// sticker). Usa lo que dejó makeWebP en workdir: los cuadros PNG del animado ("f/") o "frame.png" del estático.
+// La galería mostraba el WebP completo (~256 KB) en tarjetas de ~150 px y era lo que más egress gastaba.
+func makeThumb(workdir string, animated bool) ([]byte, error) {
+	out := filepath.Join(workdir, "thumb.webp")
+	if !animated {
+		if o, err := exec.Command("cwebp", "-quiet", "-q", "60", "-alpha_q", "80", "-m", "6", "-resize", "192", "192",
+			filepath.Join(workdir, "frame.png"), "-o", out).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("cwebp thumb: %v %s", err, o)
+		}
+		return os.ReadFile(out)
+	}
+	small := filepath.Join(workdir, "t")
+	os.MkdirAll(small, 0o755)
+	// los cuadros salen a 10 fps: fps=5 se queda con uno de cada dos (misma duración)
+	if o, err := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-framerate", "10", "-i", filepath.Join(workdir, "f", "%03d.png"),
+		"-vf", "fps=5,scale=192:192:flags=lanczos", filepath.Join(small, "%03d.png")).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ffmpeg thumb: %v %s", err, o)
+	}
+	list, _ := filepath.Glob(filepath.Join(small, "*.png"))
+	if len(list) == 0 {
+		return nil, fmt.Errorf("thumb sin cuadros")
+	}
+	a := []string{"-loop", "0", "-lossy", "-q", "20", "-m", "4", "-d", "200"}
+	a = append(a, list...)
+	a = append(a, "-o", out)
+	if o, err := exec.Command("img2webp", a...).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("img2webp thumb: %v %s", err, o)
+	}
+	return os.ReadFile(out)
+}
+
 // makeM4a: el mismo audio en AAC mono (~50 KB por 10 s) para reproducirlo en la web y en iOS.
 func makeM4a(input, workdir string, maxSecs float64) ([]byte, error) {
 	out := filepath.Join(workdir, "audio.m4a")
